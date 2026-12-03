@@ -199,13 +199,15 @@ class JSONGraph:
 
         node_id = node.get('@id')
 
-        # If already expanded, return only a reference to avoid cycles
-        if node_id and node_id in memo:
+        # A real cycle: the node is still being expanded further up the stack,
+        # so only a reference can be returned.
+        if node_id and node_id in expanding:
             return {"@id": node_id}
 
-        # Detect true cycles (optional)
-        if node_id and node_id in expanding:
-            raise ValueError(f"Circular reference detected at @id: {node_id}")
+        # Already expanded and finished: reuse the full expansion, so a second
+        # reference still carries the node's properties.
+        if node_id and node_id in memo:
+            return memo[node_id]
 
         if node_id:
             expanding.add(node_id)

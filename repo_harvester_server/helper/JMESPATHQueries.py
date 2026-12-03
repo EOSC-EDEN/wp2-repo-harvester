@@ -38,12 +38,18 @@ DCAT_EXPORT_QUERY = '''
   "dct:isPartOf": fidelis_member && {"@id": 'https://eden-fidelis.eu/network-member'} || null,
   "dct:title": title,
   "dct:identifier": identifier,
-  "dct:publisher": ([publisher] || publisher[])[].{
-  "@type": 'foaf:Agent', 
-  "foaf:name":name,
-  "vcard:country":country||address.addressCountry,
-  "foaf:homepage":url
+  "dct:publisher": [publisher || provider][].{
+    "@type": 'foaf:Agent', 
+    "foaf:name":name,
+    "vcard:country":country||address.addressCountry,
+    "foaf:homepage":url
   },
+  "schema:provider": provider && [provider][].{
+    "@type": 'foaf:Agent',
+    "foaf:name": name,
+    "vcard:country": country||address.addressCountry,
+    "foaf:homepage": url
+  } || null,
   "prov:hadPrimarySource" :   hadPrimarySource || null,
   "dct:description": description,
   "dct:language": language,
@@ -92,7 +98,12 @@ REPO_INFO_QUERY = '''{
 title: name || headline[*]."@value" || headline || title || null,
 identifier: ["@id" , identifier][] || null,
 resource_type: "@type",
-publisher: [(publisher || provider)] | [].{
+publisher: [(publisher)] | [].{
+    name: (name || @), 
+    country: (country||"country-name" || address.addressCountry || null),
+    url: url||homepage||address.url
+} || null,
+provider: [(provider)] | [].{
     name: (name || @), 
     country: (country||"country-name" || address.addressCountry || null),
     url: url||homepage||address.url

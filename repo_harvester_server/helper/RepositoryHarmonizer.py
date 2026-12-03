@@ -135,7 +135,7 @@ class RepositoryHarmonizer:
 
         started = harvest_timestamp()
         combined = {}
-        basic_props = ['title', 'description', 'publisher', 'contact']
+        basic_props = ['title', 'description', 'publisher', 'provider', 'contact']
 
         self.logger.info('--- Starting Harmonization ---')
 
