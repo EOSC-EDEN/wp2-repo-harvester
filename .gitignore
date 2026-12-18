@@ -14,7 +14,11 @@ output/
 # Virtual Environments
 venv/
 .venv/
+.venv-docs/
 env/
+
+# Documentation build output (mkdocs build)
+site/
 
 # IDE settings (PyCharm/VSCode)
 .idea/
