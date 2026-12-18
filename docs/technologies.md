@@ -1,203 +1,84 @@
-# EDEN WP2 Repository Harvester - Technology Stack
+# Technologies
 
 ## Overview
 
-The EDEN WP2 Repository Harvester is a web service that collects, aggregates, and normalizes metadata from scientific data repositories. It orchestrates harvesting from multiple sources including self-hosted metadata (JSON-LD, meta tags, signposting links) and external registries (re3data.org, FAIRsharing.org). The harvested metadata is transformed into the standardized EDEN-FIDELIS JSON-LD schema.
+The harvester reads a repository's landing page and three registries, turns each source's answer into a DCAT record of its own, and then merges the records into one. The per-source records are kept, so every statement in the merged record can be traced back to where it came from.
 
----
-
-## Programming Languages
-
-| Language     | Usage                                          |
-| ------------ | ---------------------------------------------- |
-| Python 3     | Primary language                               |
-| YAML         | API specification (OpenAPI/Swagger)            |
-| JSON/JSON-LD | Data models, schemas, context definitions      |
-| XSLT         | HTML/RDF transformation (2 stylesheets)        |
-| CSV          | Repository lists and service protocol mappings |
-
----
-
-## Server & Runtime
-
-### API Server
-
-- Framework: Connexion (Flask-based RESTful API framework)
-- ASGI Server: Uvicorn
-- Port: 8080 (development)
-- Entry Point: `main.py`
-- Swagger UI: `http://localhost:8080/ui`
-
-### Triple Store (Optional)
-
-- Database: Apache Jena Fuseki 5.6.0
-- Port: 3030
-- Storage: TDB2 with named graphs per repository
-- Protocol: Graph Store Protocol for SPARQL/RDF persistence
-
-### Runtime Requirements
-
-- Python 3.9+
-- Virtual environment (venv)
-- Network access to external APIs
-
----
-
-## Data Models
-
-### Core Model: RepositoryInfo
-
-```python
-class RepositoryInfo:
-    repoURI: str        # Repository URL identifier
-    re3dataID: str      # Optional registry ID
-    metadata: Dict      # DCAT JSON-LD record
-    services: Dict      # Service endpoint descriptions
-    policies: Dict      # Data policies
+```mermaid
+flowchart TD
+    page[Landing page] --> extract[Page extractors]
+    r3d[re3data] --> registries[Registry harvesters]
+    fs[FAIRsharing] --> registries
+    cts[CoreTrustSeal] --> registries
+    extract --> export[DCAT export]
+    registries --> export
+    export -- one graph per source --> fuseki[(Fuseki)]
+    fuseki --> harmonizer[Harmonizer]
+    harmonizer -- checks endpoints --> validator[EDEN Service Validator]
+    harmonizer -- merged graph --> fuseki
 ```
 
-### Output Schema: DCAT CatalogRecord
+## How a harvest runs
 
-The harvested data conforms to the DCAT (Data Catalog Vocabulary) standard:
+1. **Fetch the landing page.** Redirects are followed, and the final URL identifies the repository from then on. All requests go through one HTTP session that sets the User-Agent and timeouts and refuses private and internal addresses.
+2. **Read the page.** The extractors listed under [Sources](reference.md#sources) run one after the other. Typed links are collected once, from HTML `<link>` elements, HTTP `Link` headers and linksets, and shared by the extractors that need them.
+3. **Ask the registries.** re3data first, by URL. FAIRsharing next, directly by the identifier re3data gives for it, otherwise by URL and name. If only FAIRsharing found the repository, re3data is asked again with what FAIRsharing knows. CoreTrustSeal comes last, because its most reliable match keys are DOIs from the re3data record.
+4. **Export.** Each source's result is mapped to DCAT JSON-LD with a JMESPath query and stored in Fuseki as its own named graph, `eden://harvester/<source>/<url>`.
+5. **Merge.** The harmonizer reads all per-source graphs of the repository back from Fuseki, merges them, validates the services and writes `eden://harvester/harmonized/<url>`.
 
-```
-CatalogRecord
-├── prov:wasGeneratedBy      # Harvesting activity metadata
-│   ├── source               # Origin (self-hosted, re3data, fairsharing)
-│   ├── timestamp            # Harvest datetime
-│   └── method               # Extraction method used
-│
-└── foaf:primaryTopic    # The harvested Catalog
-    ├── dct:title            # Repository name
-    ├── dct:identifier       # Unique identifier
-    ├── dct:description      # Repository description
-    ├── dct:publisher        # foaf:Agent (name, country)
-    ├── dcat:contactPoint    # vCard contact information
-    ├── dcat:service[]       # Array of DataService endpoints
-    ├── dcat:keyword         # Subjects/themes
-    ├── dct:language         # Content language
-    └── dct:license          # License information
-```
+When a registry cannot be reached, for example because it rate-limits the harvester, it is skipped for that repository and the record is reported as incomplete. When Fuseki cannot be reached, harvesting goes on and the results are kept locally. In both cases the run says so at the end instead of stopping.
 
-### DataService Model
+## How records are merged
 
-Each discovered service endpoint contains:
+| Field | Rule |
+|-------|------|
+| Title, description, publisher, provider, contact | Taken from one source. A score favours fuller values, values that several sources agree on, and re3data. FAIRsharing and the landing page count the same |
+| Services | Grouped by endpoint URL. Titles, types, specifications and formats of the same endpoint are combined |
+| Policies | Grouped by policy URL |
+| Certificates | Grouped by certificate URL, or by issuer and name when there is no URL. On conflicting values CoreTrustSeal wins, as the issuer; then the source with more fields |
+| Everything else | Values from all sources, duplicates removed. Keywords are lower-cased |
 
-```
-dcat:DataService
-├── dcat:endpointURL         # Service URL
-├── dct:title                # Service name
-├── dct:conformsTo           # Protocol/standard URI
-├── dcat:mediaType           # Output format
-└── dcat:servesDataset       # Linked datasets
-```
+Services, certificates and the record itself list the per-source graphs they were built from in `prov:hadPrimarySource`. After merging, every service endpoint is checked by the [EDEN Service Validator](https://eosc-eden.github.io/wp2-service-validator/), and the result is attached to the service as DQV quality measurements (see [Services](reference.md#services)).
 
-### JSON-LD Context
+## Stack
 
-The `schema/context.jsonld` file maps semantic namespaces:
-- dcat: Data Catalog Vocabulary
-- dct: Dublin Core Terms
-- foaf: Friend of a Friend
-- vcard: vCard Ontology
-- prov: Provenance Ontology
-- obo: Open Biological Ontologies
-- Custom EDEN namespaces
+| Component | Use |
+|-----------|-----|
+| Python 3.9 or newer | Everything |
+| Connexion 3 (Flask) and Uvicorn | JSON API under `/api` and the demo page |
+| requests | All HTTP, with pacing and retries for the registries |
+| lxml | HTML parsing |
+| rdflib, JMESPath | Reading JSON-LD, mapping to and from DCAT |
+| SPARQLWrapper | Reading graphs back from Fuseki |
+| eden-service-validator | Endpoint validation |
+| Apache Jena Fuseki 5 | Triple store, optional (see [Fuseki triple store](fuseki.md)) |
 
-### Validation Schema
+## Components
 
-`schema/repo_schema.json` defines JSON Schema (draft 2020-12) validation:
-- Required fields: `title`
-- Optional: `services`, `publisher`, `contact`, `license`, `keywords`
+The code is in `repo_harvester_server/helper/`.
 
----
+| Module | Role |
+|--------|------|
+| `RepositoryHarvester` | Runs a harvest: page, registries, export, merge |
+| `HarvestSession` | The shared HTTP session and its address checks |
+| `MetadataHelper` | Page extractors and the DCAT export |
+| `SignPostingHelper` | Typed links from HTML, HTTP headers and linksets |
+| `GraphHelper` | Picks the main entity of a JSON-LD graph and strips prefixes, so JMESPath can query it. Page markup is often not quite standard, and this is more forgiving than an RDF parser |
+| `JMESPATHQueries` | The queries that read repository, service, policy and certificate information and write DCAT |
+| `Re3DataHarvester` | re3data API v4.0 |
+| `FAIRsharingHarvester` | FAIRsharing REST API, with sign-in |
+| `CoreTrustSealHarvester` | CoreTrustSeal's certificate list, fetched once and refreshed daily |
+| `UrlMatching` | Compares repository URLs from different sources |
+| `RegistryHTTP` | Pacing and retries for registry requests. FAIRsharing gets 7.5 seconds between requests |
+| `RegistryCache` | Shares registry lookups between visitors of the demo page for an hour |
+| `RepositoryHarmonizer` | Merges the per-source records |
+| `ServiceInfoHelper` | Types services from the service profiles and turns validation results into DQV |
+| `FUSEKIHelper` | Writes and reads named graphs |
 
-## Metadata Extraction (JMESPATH Queries)
+## Standards
 
-The system uses JMESPATH queries for normalizing heterogeneous metadata sources:
-
-| Query                | Purpose                                                        |
-| -------------------- | -------------------------------------------------------------- |
-| `REPO_INFO_QUERY`    | Extracts basic repository info (title, publisher, description) |
-| `SERVICE_INFO_QUERY` | Extracts service endpoints (URI, type, format)                 |
-| `POLICY_INFO_QUERY`  | Extracts policy information                                    |
-| `FAIRSHARING_QUERY`  | Specialized parser for FAIRsharing API responses               |
-| `DCAT_EXPORT_QUERY`  | Master query for complete DCAT output                          |
-
----
-
-## Service Protocol Definitions
-
-The system recognizes 50+ service protocols defined in `services_default_queries.csv`:
-
-| Category         | Protocols                                               |
-| ---------------- | ------------------------------------------------------- |
-| Data Access      | OAI-PMH, REST, SPARQL, OpenAPI, SWORD                   |
-| Web Services     | THREDDS, ERDDAP, OpenDAP                                |
-| Discovery        | Sitemaps, OpenSearch, Atom/RSS                          |
-| Interoperability | IIIF, FAIRiCAT, Linked Data Notifications               |
-| Geo/Science      | OGC (WMS, WFS, WCS, CSW), IVOA (SCS, SIA), TAPIR, DiGIR |
-
----
-
-## Architectural Components
-
-### RepositoryHarvester (Orchestrator)
-
-Main entry point managing the cascading fallback strategy:
-1. Self-hosted metadata extraction
-2. Registry-based harvesting (re3data, FAIRsharing)
-3. Metadata merging and DCAT export
-4. Optional Fuseki persistence
-
-### MetadataHelper (Self-Hosted Extractor)
-- Parses embedded JSON-LD
-- Extracts HTML meta tags via XSLT
-- Processes signposting links (RFC 8288)
-- Fuzzy RDF property matching
-
-### JSONGraph (Graph Normalizer)
-- Detects main entity in JSON-LD graphs
-- Strips namespace prefixes for JMESPATH compatibility
-- Rebuilds normalized graph structure
-
-### SignPostingHelper (Linkset Parser)
-- Parses HTTP Link headers and `<link>` tags
-- Resolves linksets (JSON and text formats)
-- Extracts `describedby`, `linkset`, and `api-catalog` relations
-
-### Registry Harvesters
-- Re3DataHarvester: XML API integration with hostname matching
-- FAIRsharingHarvester: JWT-authenticated REST API client
-
----
-
-## API Endpoint
-
-### Single Repository Harvesting
-
-```
-GET http://localhost:8080/?url=<REPOSITORY_URL>
-```
-
-### Response Structure
-
-```json
-{
-  "repoURI": "https://example.org/repository",
-  "metadata": { /* DCAT CatalogRecord */ },
-  "services": [ /* dcat:DataService array */ ]
-}
-```
-
----
-
-## Standards Compliance
-
-- DCAT 3: Data Catalog Vocabulary
-- JSON-LD 1.1: Linked Data serialization
-- OpenAPI 3.0.4: API specification
-- RFC 8288: Web Linking (Signposting)
-- PROV-O: Provenance ontology
-- Dublin Core Terms: Metadata elements
-- vCard: Contact information
-- FOAF: Agent descriptions
+- DCAT, Dublin Core Terms, FOAF, vCard and schema.org for the records
+- PROV-O for provenance, DQV for quality measurements and certificates, Web Annotation for linking certificates to repositories
+- JSON-LD 1.1 for serialisation
+- RFC 8288 (Web Linking), Signposting, RFC 9264 (Linkset) and RFC 9727 (`api-catalog`) for typed links and FAIRiCAT
+- OpenAPI 3.0 for the API description
