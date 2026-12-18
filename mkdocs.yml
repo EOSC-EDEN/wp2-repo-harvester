@@ -1,0 +1,45 @@
+site_name: EDEN Repository Harvester
+site_description: Collects metadata about research data repositories from their own websites and from registries, and merges it into one DCAT description per repository.
+site_url: https://eosc-eden.github.io/wp2-repo-harvester/
+repo_url: https://github.com/EOSC-EDEN/wp2-repo-harvester
+docs_dir: docs
+exclude_docs: |
+  requirements.txt
+
+plugins:
+  - search
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    not_found: warn
+    anchors: warn
+
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Setup:
+      - FAIRsharing access: fairsharing.md
+      - Fuseki triple store: fuseki.md
+  - Reference: reference.md
+  - Technologies: technologies.md
