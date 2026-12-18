@@ -1,34 +1,39 @@
 # FAIRsharing Integration
 
-* The harvester integrates with https://fairsharing.org to fetch metadata about data repositories, standards, and policies.
+The harvester looks up each repository's record on [FAIRsharing](https://fairsharing.org). It finds the record through the FAIRsharing identifier in the repository's re3data record, or else by URL and name. FAIRsharing's API needs an account.
 
 ## Authentication
 
-* First, go to https://fairsharing.org and create an account
-* Your FAIRsharing account must be linked to an organisation to access the API
-* Visit https://fairsharing.org/profiles/edit to associate your account with your institution.
-* Then, to access the FAIRsharing API, define environment variables:
+1. Create an account at <https://fairsharing.org>.
+2. Link it to your organisation at <https://fairsharing.org/profiles/edit>. The API is only available to accounts with an organisation.
+3. Give the harvester the account through two environment variables:
 
 ```bash
 export FAIRSHARING_USERNAME="your_username"
 export FAIRSHARING_PASSWORD="your_password"
 ```
 
-* At this stage, you should be able to harvest FAIRsharing metadata with `python harvest_all.py`
+The server and `harvest_all.py` now include FAIRsharing records. Without an account, leave FAIRsharing out:
 
-## Output Example
+```bash
+export EDEN_ENABLED_REGISTRIES=re3data,coretrustseal
+```
 
-A successful FAIRsharing harvest returns normalized metadata (example format):
+The harvester waits 7.5 seconds between FAIRsharing requests, because faster requests get rejected. A batch run spends most of its time on this.
+
+## Output example
+
+What the harvester takes from a FAIRsharing record, before it is mapped to DCAT:
 
 ```json
 {
   "title": "ABC.ResearchData",
-  "identifier": ["12.34567/FAIRsharing.abcdefg"],
-  "resource_type": "repository",
+  "identifier": ["12.34567/FAIRsharing.abcdefg", "https://www.re3data.org/repository/r3d100000000"],
+  "resource_type": "fairsharing:repository",
   "publisher": [{"name": "ABC.ResearchData"}],
   "description": "ABC.ResearchData is an international data repository...",
   "access_terms": "open",
-  "contact": [{"mail": "example@email.com"}],
+  "contact": [{"email": "example@email.com"}],
   "subject": ["Engineering", "Natural Sciences"],
   "license": ["https://creativecommons.org/licenses/by/4.0/"],
   "policies": [
